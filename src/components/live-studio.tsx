@@ -2,11 +2,28 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { fal } from "@fal-ai/client";
-import { lucyRealtime } from "@fal-ai/client/realtime";
+import { createFalClient, fal } from "@fal-ai/client";
+import { lucyRealtime, wma } from "@fal-ai/client/realtime";
 import { supabase } from "@/lib/supabase/client";
 
 const MODEL = "decart/lucy-2-6/realtime";
+const EDEN_MODEL = "vast/eden-live-14b-video";
+
+const edenFal = createFalClient({
+  proxyUrl: "/api/fal/proxy",
+  requestMiddleware: async (request) => {
+    if (!supabase) throw new Error("Supabase authentication is unavailable.");
+    const { data: { session }, error } = await supabase.auth.getSession();
+    if (error || !session) throw new Error("Sign in again before opening Eden Live 14B.");
+    return {
+      ...request,
+      headers: {
+        ...(request.headers ?? {}),
+        authorization: "Bearer " + session.access_token,
+      },
+    };
+  },
+});
 const BUCKET = "character-images";
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 
@@ -35,6 +52,7 @@ export default function LiveStudio() {
   const startedAt = useRef<number | null>(null);
 
   const [authReady, setAuthReady] = useState(false);
+  const [engine, setEngine] = useState<"lucy" | "eden">("lucy");
   const [email, setEmail] = useState("");
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [cameraId, setCameraId] = useState("");
@@ -131,12 +149,20 @@ export default function LiveStudio() {
     const session = liveSession.current;
     liveSession.current = null;
     if (session) await session.close().catch(() => undefined);
+    if (engine === "eden" && cameraStream.current) {
+      const videoTrack = cameraStream.current.getVideoTracks()[0];
+      await videoTrack?.applyConstraints({
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+        frameRate: { ideal: 30 },
+      }).catch(() => undefined);
+    }
     if (outputVideo.current) outputVideo.current.srcObject = null;
     setSessionLive(false);
     setStatus("Stopped");
     setOutputFps(0);
     startedAt.current = null;
-  }, []);
+  }, [engine]);
 
   const stopCamera = useCallback(async () => {
     await stopLiveSession();
@@ -172,7 +198,7 @@ export default function LiveStudio() {
       }
       setCameraOn(true);
       setStatus("Camera ready");
-      setNotice("Camera feed is local. Start an AI session to connect to Lucy 2.6.");
+      setNotice("Camera feed is local. Choose Lucy 2.6 or Eden Live 14B to start a real-time session.");
       setDevices(await navigator.mediaDevices.enumerateDevices());
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Camera permission failed.");
@@ -262,6 +288,63 @@ export default function LiveStudio() {
     setStatus("Authorizing…");
     setNotice("Requesting a short-lived, model-scoped fal token.");
     try {
+      if (engine === "eden") {
+        if (referencePath) {
+          throw new Error("Eden Live 14B reference-image input is not confirmed by the connection contract supplied for this integration. Select “No reference image” to test Eden's prompt-driven live stream. Your saved character remains available with Lucy 2.6.");
+        }
+
+        const videoTrack = cameraStream.current.getVideoTracks()[0];
+        if (!videoTrack) throw new Error("No active webcam video track was found.");
+        await videoTrack.applyConstraints({ width: 832, height: 480, frameRate: 16 });
+
+        const handle = edenFal.realtime.open(wma(EDEN_MODEL), {
+          receive: ["video"],
+          localStream: cameraStream.current,
+          onMedia: (remoteStream) => {
+            if (outputVideo.current) {
+              outputVideo.current.srcObject = remoteStream;
+              void outputVideo.current.play().catch(() => undefined);
+            }
+          },
+          onData: (raw) => {
+            try {
+              const message = JSON.parse(raw) as { type?: string; message?: string };
+              if (message.type === "error") {
+                setNotice(message.message || "Eden Live 14B reported a session error.");
+              }
+            } catch {
+              setNotice("Eden Live 14B returned an unreadable control message.");
+            }
+          },
+          onState: (nextState) => {
+            setStatus(nextState === "live" ? "AI LIVE" : nextState.toUpperCase());
+            setSessionLive(nextState === "live");
+            if (nextState === "live") {
+              startedAt.current = Date.now();
+              setNotice("Eden Live 14B is connected. The transformed WebRTC stream is now arriving at 832 × 480 / 16 FPS input settings.");
+            }
+            if (nextState === "failed") setNotice("Eden Live 14B realtime session failed. Check the error details and try again.");
+            if (nextState === "closed") setNotice("Eden Live 14B realtime session closed.");
+          },
+          onError: (error) => {
+            setNotice(error instanceof Error ? error.message : "Eden Live 14B realtime session error.");
+            setStatus("Failed");
+            setSessionLive(false);
+          },
+        });
+
+        liveSession.current = handle;
+        handle.send({
+          type: "configure",
+          prompt: prompt.trim(),
+          enable_prompt_expansion: true,
+        });
+        await handle.ready;
+        setStatus("AI LIVE");
+        setNotice("Eden Live 14B session established. Move naturally and check the transformed output.");
+        return;
+      }
+
       let referenceUrl: string | undefined;
       if (referencePath) {
         const { data, error } = await client.storage.from(BUCKET).createSignedUrl(referencePath, 900);
@@ -334,6 +417,10 @@ export default function LiveStudio() {
 
   async function updatePrompt() {
     if (!liveSession.current) { setNotice("Start a live AI session before updating the prompt."); return; }
+    if (engine === "eden") {
+      setNotice("Eden Live 14B prompt changes are not wired until its live control-message contract is verified. Stop and restart the session to apply a new prompt.");
+      return;
+    }
     liveSession.current.send({ prompt: prompt.trim(), enable_prompt_expansion: true });
     setNotice("Prompt update sent to the live session.");
   }
@@ -365,8 +452,8 @@ export default function LiveStudio() {
           <section className="canvas">
             <div className="heading"><div><small>LIVE CANVAS</small><h2>Original and transformed feed</h2></div><span className={sessionLive ? "online" : cameraOn ? "offline" : "offline"}>● {status.toUpperCase()}</span></div>
             <div className="video-grid">
-              <div className="screen"><video ref={inputVideo} autoPlay playsInline muted/><div className="placeholder" style={{display:cameraOn ? "none" : "flex"}}><div>✧</div><b>Original camera</b><span>Enable your webcam to begin.</span></div><div className="screen-label">ORIGINAL INPUT · TARGET 720P / 30 FPS</div></div>
-              <div className="screen"><video ref={outputVideo} autoPlay playsInline muted/><div className="placeholder" style={{display:sessionLive ? "none" : "flex"}}><div>✧</div><b>AI transformed output</b><span>Only a real returned WebRTC stream appears here.</span></div><div className="screen-label">LUCY 2.6 · REALTIME OUTPUT</div></div>
+              <div className="screen"><video ref={inputVideo} autoPlay playsInline muted/><div className="placeholder" style={{display:cameraOn ? "none" : "flex"}}><div>✧</div><b>Original camera</b><span>Enable your webcam to begin.</span></div><div className="screen-label">ORIGINAL INPUT · TARGET {engine === "eden" ? "832 × 480 / 16 FPS" : "720P / 30 FPS"}</div></div>
+              <div className="screen"><video ref={outputVideo} autoPlay playsInline muted/><div className="placeholder" style={{display:sessionLive ? "none" : "flex"}}><div>✧</div><b>AI transformed output</b><span>Only a real returned WebRTC stream appears here.</span></div><div className="screen-label">{engine === "eden" ? "EDEN LIVE 14B" : "LUCY 2.6"} · REALTIME OUTPUT</div></div>
             </div>
             <div className="stats"><span>CAMERA INPUT<b>{cameraOn ? cameraFps + " FPS" : "—"}</b></span><span>AI OUTPUT<b>{sessionLive ? outputFps + " FPS" : "—"}</b></span><span>LATENCY<b>Not measured</b></span></div>
             <div className="actions">
@@ -374,7 +461,7 @@ export default function LiveStudio() {
               {!sessionLive ? <button className="start" disabled={!cameraOn || busy} onClick={startTransformation}>{busy ? "Connecting…" : "Start AI transformation"}</button> : <button className="danger" onClick={stopLiveSession}>Stop AI session</button>}
               <button className="secondary" onClick={() => document.documentElement.requestFullscreen?.()}>Fullscreen</button>
             </div>
-            <div className="cost"><div><small>SESSION ELAPSED</small><b>{new Date(seconds * 1000).toISOString().slice(11, 19)}</b></div><div><small>ESTIMATED AT $0.02 / SEC</small><b>${(seconds * 0.02).toFixed(2)}</b></div><div><small>NETWORK</small><b>Not measured</b></div></div>
+            <div className="cost"><div><small>SESSION ELAPSED</small><b>{new Date(seconds * 1000).toISOString().slice(11, 19)}</b></div><div><small>{engine === "eden" ? "PROVIDER COST" : "ESTIMATED AT $0.02 / SEC"}</small><b>{engine === "eden" ? "Rate not verified" : "$" + (seconds * 0.02).toFixed(2)}</b></div><div><small>NETWORK</small><b>Not measured</b></div></div>
           </section>
           <aside className="panel">
             <small>SESSION SETUP</small><h2>Studio controls</h2>
@@ -394,7 +481,19 @@ export default function LiveStudio() {
             <textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} rows={5}/>
             {sessionLive && <button className="secondary" onClick={updatePrompt}>Apply prompt to live session</button>}
             <hr/>
-            <h3>04　Realtime engine</h3><div className="model">{MODEL}</div>
+            <h3>04　Realtime engine</h3>
+            <select value={engine} disabled={sessionLive || busy} onChange={(event) => {
+              const nextEngine = event.target.value as "lucy" | "eden";
+              setEngine(nextEngine);
+              setNotice(nextEngine === "eden"
+                ? "Eden Live 14B test mode: 832 × 480 / 16 FPS. Reference-image input and live prompt updates remain unverified."
+                : "Lucy 2.6 remains the default engine and retains your saved character-reference workflow.");
+            }}>
+              <option value="lucy">Lucy 2.6 · Current engine</option>
+              <option value="eden">Eden Live 14B · Spike test</option>
+            </select>
+            <div className="model">{engine === "eden" ? EDEN_MODEL : MODEL}</div>
+            {engine === "eden" && <p className="warning">Eden spike uses the supplied prompt-based WMA contract. Saved reference images are not sent to Eden in this build; select “No reference image” before starting. Eden pricing and live prompt-update messages are not yet verified.</p>}
             <p className="warning">{notice}</p>
           </aside>
         </div>
