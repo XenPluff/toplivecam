@@ -8,6 +8,8 @@ import { supabase } from "@/lib/supabase/client";
 
 const MODEL = "decart/lucy-2-6/realtime";
 const EDEN_MODEL = "vast/eden-live-14b-video";
+const LUCY_DEFAULT_PROMPT = "Transform me into the character in the reference image. Preserve my facial expressions, head movement and natural body motion. Photorealistic live video, consistent identity and lighting.";
+const EDEN_DEFAULT_PROMPT = "Change to anime style. Preserve my facial expressions, head movement and natural body motion. Keep the transformed appearance consistent throughout the live video.";
 
 const edenFal = createFalClient({
   proxyUrl: "/api/fal/proxy",
@@ -64,7 +66,7 @@ export default function LiveStudio() {
   const [newCharacterName, setNewCharacterName] = useState("");
   const [referencePath, setReferencePath] = useState("");
   const [referenceFileName, setReferenceFileName] = useState("");
-  const [prompt, setPrompt] = useState("Transform me into the character in the reference image. Preserve my facial expressions, head movement and natural body motion. Photorealistic live video, consistent identity and lighting.");
+  const [prompt, setPrompt] = useState(LUCY_DEFAULT_PROMPT);
   const [status, setStatus] = useState("Ready");
   const [notice, setNotice] = useState("Sign in to open your private live studio.");
   const [busy, setBusy] = useState(false);
@@ -286,7 +288,7 @@ export default function LiveStudio() {
     if (liveSession.current) await stopLiveSession();
     setBusy(true);
     setStatus("Authorizing…");
-    setNotice("Requesting a short-lived, model-scoped fal token.");
+    setNotice(engine === "eden" ? "Opening the authenticated Eden Live 14B WebRTC session." : "Requesting a short-lived, model-scoped fal token.");
     try {
       if (engine === "eden") {
         if (referencePath) {
@@ -482,11 +484,13 @@ export default function LiveStudio() {
             <hr/>
             <h3>03　Transformation prompt</h3>
             <textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} rows={5}/>
-            {sessionLive && <button className="secondary" onClick={updatePrompt}>Apply prompt to live session</button>}
+            {sessionLive && engine === "lucy" && <button className="secondary" onClick={updatePrompt}>Apply prompt to live session</button>}
             <hr/>
             <h3>04　Realtime engine</h3>
             <select value={engine} disabled={sessionLive || busy} onChange={(event) => {
               const nextEngine = event.target.value as "lucy" | "eden";
+              if (nextEngine === "eden" && prompt === LUCY_DEFAULT_PROMPT) setPrompt(EDEN_DEFAULT_PROMPT);
+              if (nextEngine === "lucy" && prompt === EDEN_DEFAULT_PROMPT) setPrompt(LUCY_DEFAULT_PROMPT);
               setEngine(nextEngine);
               setNotice(nextEngine === "eden"
                 ? "Eden Live 14B test mode: 832 × 480 / 16 FPS. Reference-image input and live prompt updates remain unverified."
