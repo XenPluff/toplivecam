@@ -333,7 +333,10 @@ export default function LiveStudio() {
           },
         });
 
-        liveSession.current = handle;
+        liveSession.current = {
+          close: () => handle.close(),
+          send: (message) => handle.send(message),
+        };
         handle.send({
           type: "configure",
           prompt: prompt.trim(),
