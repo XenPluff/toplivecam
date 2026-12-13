@@ -1,0 +1,10 @@
+cmake_minimum_required(VERSION 3.21)
+project(TopLiveCamCamera CXX)
+# Requires Visual Studio 2022 with the Windows 11 SDK (10.0.22621 or newer).
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
+add_compile_definitions(UNICODE _UNICODE _WIN32_WINNT=0x0A00)
+add_library(TopLiveCam.Camera SHARED media_source.cpp frame_store.cpp)
+target_link_libraries(TopLiveCam.Camera PRIVATE mfplat mfuuid mfsensorgroup ole32 uuid ksuser)
+add_executable(TopLiveCam.Camera.Host host.cpp)
+target_link_libraries(TopLiveCam.Camera.Host PRIVATE mfplat mfuuid mfsensorgroup ole32 uuid advapi32)
