@@ -563,7 +563,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
   return TRUE;
 }
 
-extern "C" __declspec(dllexport) HRESULT STDAPICALLTYPE DllGetClassObject(REFCLSID clsid, REFIID iid, LPVOID* out) {
+extern "C" __declspec(dllexport) HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID iid, LPVOID* out) {
   if (!out) return E_POINTER;
   *out = nullptr;
   if (!IsEqualGUID(clsid, CLSID_TOPLIVECAM_MEDIA_SOURCE)) return CLASS_E_CLASSNOTAVAILABLE;
@@ -572,6 +572,6 @@ extern "C" __declspec(dllexport) HRESULT STDAPICALLTYPE DllGetClassObject(REFCLS
   return factory->QueryInterface(iid, out);
 }
 
-extern "C" __declspec(dllexport) HRESULT STDAPICALLTYPE DllCanUnloadNow() {
+extern "C" __declspec(dllexport) HRESULT WINAPI DllCanUnloadNow() {
   return g_moduleObjects.load() == 0 && SourceFactory::g_locks == 0 ? S_OK : S_FALSE;
 }
