@@ -11,6 +11,6 @@ jobs:
           mkdir electron/native
           copy build\Release\TopLiveCam.Camera.dll electron\native\
           copy build\Release\TopLiveCam.Camera.Host.exe electron\native\
-      - run: npx -y @electron/packager electron TopLiveCam --platform=win32 --arch=x64 --out=release --overwrite
+      - run: npx -y @electron/packager electron TopLiveCam --platform=win32 --arch=x64 --electron-version=45.7.0 --out=release --overwrite
       - uses: actions/upload-artifact@v4
         with: { name: TopLiveCam-win32-x64, path: release }
