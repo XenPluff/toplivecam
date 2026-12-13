@@ -1,5 +1,10 @@
 #include "camera_common.h"
+#include <initguid.h>
 #include <new>
+
+DEFINE_GUID(IID_IKsControl,
+            0x28f54685, 0x06fd, 0x11d2,
+            0xb2, 0x7a, 0x00, 0xa0, 0xc9, 0x22, 0x31, 0x96);
 
 std::atomic<long> g_moduleObjects{0};
 static HMODULE g_module = nullptr;
@@ -563,7 +568,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
   return TRUE;
 }
 
-extern "C" __declspec(dllexport) HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID iid, LPVOID* out) {
+STDAPI DllGetClassObject(REFCLSID clsid, REFIID iid, LPVOID* out) {
   if (!out) return E_POINTER;
   *out = nullptr;
   if (!IsEqualGUID(clsid, CLSID_TOPLIVECAM_MEDIA_SOURCE)) return CLASS_E_CLASSNOTAVAILABLE;
@@ -572,6 +577,6 @@ extern "C" __declspec(dllexport) HRESULT WINAPI DllGetClassObject(REFCLSID clsid
   return factory->QueryInterface(iid, out);
 }
 
-extern "C" __declspec(dllexport) HRESULT WINAPI DllCanUnloadNow() {
+STDAPI DllCanUnloadNow() {
   return g_moduleObjects.load() == 0 && SourceFactory::g_locks == 0 ? S_OK : S_FALSE;
 }

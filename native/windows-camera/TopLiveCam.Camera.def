@@ -1,0 +1,4 @@
+LIBRARY TopLiveCam.Camera
+EXPORTS
+    DllGetClassObject
+    DllCanUnloadNow
