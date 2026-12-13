@@ -10,6 +10,7 @@
 #include <mferror.h>
 #include <ks.h>
 #include <ksmedia.h>
+#include <ksproxy.h>
 #include <atomic>
 #include <cstdint>
 #include <mutex>
@@ -58,7 +59,11 @@ class ComPtr {
     return *this;
   }
   ~ComPtr() { reset(); }
-  void reset(T* p = nullptr) { if (p_) p_->Release(); p_ = p; }
+  void reset(T* p = nullptr, bool addRef = false) {
+    if (p_) p_->Release();
+    p_ = p;
+    if (p_ && addRef) p_->AddRef();
+  }
   T* get() const { return p_; }
   T* operator->() const { return p_; }
   explicit operator bool() const { return p_ != nullptr; }
